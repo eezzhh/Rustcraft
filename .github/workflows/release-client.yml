@@ -116,16 +116,6 @@ jobs:
     strategy:
       matrix:
         include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            artifact: rustcraft-client.exe
-            name: rustcraft-client-windows-x64
-            openal_classifier: natives-windows
-          - os: ubuntu-latest
-            target: x86_64-unknown-linux-gnu
-            artifact: rustcraft-client
-            name: rustcraft-client-linux-x64-gnu
-            openal_classifier: natives-linux
           - os: macos-latest
             target: aarch64-apple-darwin
             artifact: rustcraft-client
