@@ -18,4 +18,10 @@ cp "$here/../rustcraft-client/assets/icon.icns" "$app/Resources/"
 sed "s/@VERSION@/$version/g" "$here/macos/Info.plist" > "$app/Info.plist"
 ln -s /Applications "$stage/Applications"
 
+echo "Signing Rustcraft.app..."
+
+codesign --force --deep --sign - "$stage/Rustcraft.app"
+
+codesign --verify --deep --strict --verbose=2 "$stage/Rustcraft.app"
+
 hdiutil create -volname Rustcraft -srcfolder "$stage" -format UDZO -ov "$out"
