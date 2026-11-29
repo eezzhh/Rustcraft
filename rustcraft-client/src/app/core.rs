@@ -1704,7 +1704,7 @@ impl AppCore {
     pub(crate) fn reload_installed_assets(&mut self) {
         // Shut down the previous audio worker before creating a new
         // OpenAL context, otherwise its cleanup can clear the new context.
-        self.audio = crate::audio::AudioEngine::silent();
+        self.audio.shutdown();
 
         let (asset_index, audio) = load_assets(
             &self.data_dirs,

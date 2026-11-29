@@ -667,8 +667,8 @@ impl AudioEngine {
     }
 }
 
-impl Drop for AudioEngine {
-    fn drop(&mut self) {
+impl AudioEngine {
+    pub(crate) fn shutdown(&mut self) {
         if let Some(tx) = self.command_tx.take() {
             let _ = tx.send(AudioCommand::Shutdown);
         }
@@ -677,6 +677,12 @@ impl Drop for AudioEngine {
         {
             tracing::warn!("audio worker panicked during shutdown");
         }
+    }
+}
+
+impl Drop for AudioEngine {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 
