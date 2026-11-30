@@ -257,7 +257,7 @@ fn travel(
 ) {
     if player.elytra_flying {
         tick_elytra(
-            player, input, world, tags, forward, strafe, sin_y_rot, cos_y_rot,
+            player, input, world, tags, is_passenger, forward, strafe, sin_y_rot, cos_y_rot,
         );
     } else if player.in_water && player.is_affected_by_fluids() {
         tick_water(
@@ -666,6 +666,7 @@ fn tick_elytra(
     input: &InputState,
     world: CollisionWorld<'_>,
     tags: &BlockTags,
+    is_passenger: bool,
     forward: f32,
     strafe: f32,
     sin_y_rot: f32,
@@ -710,7 +711,17 @@ fn tick_elytra(
         }
     }
 
-    apply_collision(player, input, world, forward, strafe, sin_y_rot, cos_y_rot);
+    apply_collision(
+        player,
+        input,
+        world,
+        tags,
+        is_passenger,
+        forward,
+        strafe,
+        sin_y_rot,
+        cos_y_rot,
+    );
 }
 
 // Vanilla `Player.travel`: while flying the air travel step runs normally but
