@@ -157,6 +157,14 @@ pub struct Press {
     pub ctrl: bool,
 }
 
+/// One of a key binding's default key (`action`) or a physical key (`key`).
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    pub action: Option<String>,
+    pub key: Option<String>,
+}
+
 /// Key binding `action` set to `keys` (input ids), or back to its defaults
 /// when `keys` is absent.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]

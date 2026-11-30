@@ -46,6 +46,8 @@ struct StepFile {
     mouse_down: Option<Mouse>,
     mouse_up: Option<Mouse>,
     press: Option<protocol::Press>,
+    key_down: Option<protocol::Key>,
+    key_up: Option<protocol::Key>,
     bind: Option<protocol::Bind>,
     option: Option<protocol::OptionSet>,
     deterministic: Option<bool>,
@@ -347,6 +349,12 @@ impl StepFile {
         }
         if let Some(press) = self.press {
             steps.push(Step::Run(Command::Press(press)));
+        }
+        if let Some(key) = self.key_down {
+            steps.push(Step::Run(Command::KeyDown(key)));
+        }
+        if let Some(key) = self.key_up {
+            steps.push(Step::Run(Command::KeyUp(key)));
         }
         if let Some(bind) = self.bind {
             steps.push(Step::Run(Command::Bind(bind)));
@@ -722,9 +730,12 @@ fn check(expect: &Expect, core: &AppCore, phase: &AppPhase) -> Result<(), String
                 || format!("player is {seen:?}"),
             )
         }
-        Expect::Sound(SoundExpect { sound }) => ensure(game.recent_sounds.contains(sound), || {
-            format!("{sound} not played; recent: {:?}", game.recent_sounds)
-        }),
+        Expect::Sound(SoundExpect { sound }) => {
+            let recent = core.audio.recent_sounds();
+            ensure(recent.contains(sound), || {
+                format!("{sound} not played; recent: {recent:?}")
+            })
+        }
         Expect::Hud(HudExpect { hud: want }) => {
             let seen = protocol::hud(game);
             let shown = |text: &Option<String>| text.as_deref().unwrap_or("").to_owned();

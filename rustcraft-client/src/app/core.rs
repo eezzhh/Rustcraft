@@ -290,6 +290,7 @@ pub(crate) fn tick_moving_pistons(game: &mut GameState) {
             movement::push_by_moving_piston(
                 &mut game.player,
                 world,
+                game.block_registry.tags(),
                 pos,
                 piston,
                 new_progress,
@@ -361,8 +362,6 @@ pub(super) fn play_entity_sound(
     let pos = (entity_id == game.player.entity_id)
         .then_some(game.player.position)
         .or_else(|| game.entity_positions.get(&entity_id).copied())?;
-    #[cfg(feature = "test-harness")]
-    game.record_sound(sound);
     audio.play_entity_sound(
         sound,
         category,
@@ -371,6 +370,27 @@ pub(super) fn play_entity_sound(
         pitch,
         seed,
     )
+}
+
+/// Plays the sounds the player's moves queued this tick, its own and the
+/// pistons' pushes alike, where it stands: vanilla `LocalPlayer.playSound`,
+/// which plays them locally while the server sends them only to other
+/// players.
+pub(crate) fn play_movement_sounds(audio: &crate::audio::AudioEngine, game: &mut GameState) {
+    let silent = game.silent_entities.contains(&game.player.entity_id);
+    for queued in std::mem::take(&mut game.player.movement_sounds.pending) {
+        if queued.unless_silent && silent {
+            continue;
+        }
+        audio.play_world_sound(
+            &crate::audio::SoundRef::event(queued.event),
+            crate::audio::CATEGORY_PLAYERS,
+            game.player.position,
+            queued.volume,
+            queued.pitch,
+            fastrand::u64(..),
+        );
+    }
 }
 
 /// Vanilla `LevelEventHandler` case 2001: a broken block's sound and
@@ -383,7 +403,12 @@ fn block_break_effect(
 ) {
     let block_state_data = game.block_registry.block_state_data(state);
     if !block_state_data.is_air() {
-        crate::player::interaction::play_break_sound_for_id(audio, block_state_data.id(), pos);
+        crate::player::interaction::play_break_sound_for_id(
+            audio,
+            game.block_registry.block_state_table(),
+            block_state_data.id(),
+            pos,
+        );
     }
     game.particle_store.add_destroy_block_effect(
         pos,
@@ -2422,8 +2447,6 @@ impl AppCore {
                     pitch,
                     seed,
                 } => {
-                    #[cfg(feature = "test-harness")]
-                    game.record_sound(&sound);
                     self.audio
                         .play_world_sound(&sound, category, pos, volume, pitch, seed);
                 }
