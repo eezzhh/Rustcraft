@@ -19,11 +19,31 @@ impl UserData {
 
     /// Try to read the username from the config file; returns None if the file
     /// doesn't exist or is empty/whitespace-only.
-    fn username_from_config() -> Option<String> {
+    pub(crate) fn username_from_config() -> Option<String> {
         std::fs::read_to_string(Self::username_config_path())
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| s.trim().to_string())
+    }
+
+    pub(crate) fn valid_offline_username(name: &str) -> bool {
+        (1..=16).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    }
+
+    pub(crate) fn save_offline_username(name: &str) -> std::io::Result<()> {
+        if !Self::valid_offline_username(name) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Use 1 to 16 letters, digits or underscores",
+            ));
+        }
+        let path = Self::username_config_path();
+        let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::NotFound, "Home directory not found")
+        })?;
+        std::fs::create_dir_all(parent)?;
+        std::fs::write(path, format!("{name}\n"))
     }
 
     pub fn from_args(
@@ -80,6 +100,16 @@ mod tests {
     use super::UserData;
 
     #[test]
+    fn validates_offline_nicknames() {
+        for valid in ["Lera", "a", "Player_123456789"] {
+            assert!(UserData::valid_offline_username(valid));
+        }
+        for invalid in ["", "with space", "Лера", "a-b", "12345678901234567"] {
+            assert!(!UserData::valid_offline_username(invalid));
+        }
+    }
+
+    #[test]
     fn offline_uuid_matches_vanilla() {
         for (name, expected) in [
             ("Notch", "b50ad385-829d-3141-a216-7e7d7539ba7f"),
@@ -102,8 +132,8 @@ mod tests {
     }
 
     #[test]
-    fn bare_launches_play_offline() {
-        let user = UserData::for_launch(None, None, None);
+    fn username_only_launches_play_offline() {
+        let user = UserData::for_launch(Some("Steve".to_owned()), None, None);
         assert_eq!(user.username, "Steve");
         assert!(!user.has_profile);
         assert!(user.access_token.is_none());
