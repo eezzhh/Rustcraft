@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Wraps a release bundle (the files of rustcraft-client-macos-arm64.zip) in
-# Rustcraft.app inside a dmg. The bundle's files all go to Contents/MacOS, where
-# the binary finds its libraries and the updater swaps them.
+# Rustcraft.app inside a dmg. Keep executable code in Contents/MacOS and
+# seal manifest and license files as ordinary resources.
 #
 # usage: packaging/macos.sh <bundle-dir> <version> <out.dmg>
 set -euo pipefail
@@ -13,7 +13,15 @@ trap 'rm -rf "$stage"' EXIT
 
 app="$stage/Rustcraft.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources" "$(dirname "$out")"
-cp -X "$bundle"/* "$app/MacOS/"
+cp -X "$bundle/rustcraft-client" "$app/MacOS/"
+for lib in "$bundle"/*.dylib; do
+    [ -f "$lib" ] || continue
+    cp -X "$lib" "$app/MacOS/"
+done
+cp -X "$bundle"/OpenAL-Soft-*.txt "$app/Resources/"
+# ICD library paths are relative to the manifest, now one directory over.
+sed -E 's#("library_path"[[:space:]]*:[[:space:]]*)"[^"]*"#\1"../MacOS/libMoltenVK.dylib"#' \
+    "$bundle/MoltenVK_icd.json" > "$app/Resources/MoltenVK_icd.json"
 cp -X "$here/../rustcraft-client/assets/icon.icns" "$app/Resources/"
 sed "s/@VERSION@/$version/g" "$here/macos/Info.plist" > "$app/Info.plist"
 ln -s /Applications "$stage/Applications"
