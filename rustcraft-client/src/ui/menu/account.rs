@@ -21,6 +21,9 @@ impl MainMenu {
     pub(super) fn open_account(&mut self, key_bindings: &KeyBindings) {
         self.cancel_sign_in();
         self.set_screen(Screen::Account, key_bindings);
+        self.offline_name.set_value(&self.username, f32::MAX, &|_| 0.0);
+        self.offline_name.set_focused(false);
+        self.offline_name_error = None;
     }
 
     fn start_sign_in(&mut self) {
@@ -73,6 +76,7 @@ impl MainMenu {
         screen_w: f32,
         screen_h: f32,
         input: &MenuInput,
+        text_width_fn: &dyn Fn(&str, f32) -> f32,
         key_bindings: &KeyBindings,
     ) -> MainMenuResult {
         let leave = "Back";
@@ -91,6 +95,7 @@ impl MainMenu {
             return result;
         }
 
+        let editing_nick = self.access_token.is_none() && matches!(*self.sign_in.read(), SignIn::Idle);
         let (lines, code, buttons): (Vec<String>, Option<String>, Vec<&str>) =
             match (&self.access_token, &*self.sign_in.read()) {
                 (Some(_), _) => (
@@ -101,7 +106,7 @@ impl MainMenu {
                 (None, SignIn::Idle) => (
                     vec!["Sign in with a Microsoft account to join online servers.".into()],
                     None,
-                    vec!["Sign In", leave],
+                    vec!["Save Nickname", "Sign In", leave],
                 ),
                 (None, SignIn::Requesting) => {
                     (vec!["Contacting Microsoft...".into()], None, vec!["Cancel"])
@@ -139,7 +144,13 @@ impl MainMenu {
         let spacing = 8.0 * gs;
         let cx = screen_w / 2.0;
         let code_h = code.as_ref().map_or(0.0, |_| code_fs + spacing);
-        let column_h = (fs + spacing) * lines.len() as f32 + code_h + 2.0 * spacing + btn_h;
+        let nickname_h = if editing_nick {
+            2.0 * (fs + spacing) + FIELD_H * gs + spacing
+        } else {
+            0.0
+        };
+        let column_h =
+            (fs + spacing) * lines.len() as f32 + code_h + nickname_h + 2.0 * spacing + btn_h;
         let mut y = (screen_h - column_h) / 2.0;
 
         let mut elements = vec![MenuElement::BlurBackground];
@@ -166,11 +177,66 @@ impl MainMenu {
             });
             y += code_fs + spacing;
         }
+        if editing_nick {
+            let field_w = (screen_w - 2.0 * gap).min(200.0 * gs);
+            let field_x = cx - field_w / 2.0;
+            elements.push(MenuElement::Text {
+                x: field_x,
+                y,
+                text: "Offline nickname".into(),
+                scale: fs,
+                color: WHITE,
+                centered: false,
+            });
+            y += fs + spacing;
+            if input.tab && self.focused_field.is_some() {
+                self.offline_name.set_focused(false);
+                self.focused_field = None;
+            }
+            let before = self.offline_name.value().to_owned();
+            self.text_field(
+                &mut elements,
+                servers::TextTarget::OfflineName,
+                0,
+                input,
+                field_x,
+                y,
+                field_w,
+                FIELD_H * gs,
+                fs,
+                gs,
+                text_width_fn,
+            );
+            if self.offline_name.value() != before {
+                self.offline_name_error = None;
+            }
+            y += FIELD_H * gs + spacing;
+            elements.push(MenuElement::Text {
+                x: cx,
+                y,
+                text: self.offline_name_error.clone().unwrap_or_else(|| {
+                    "1–16 characters: A–Z, 0–9, _".into()
+                }),
+                scale: fs,
+                color: if self.offline_name_error.is_some() {
+                    [1.0, 0.4, 0.4, 1.0]
+                } else {
+                    COL_DIM
+                },
+                centered: true,
+            });
+            y += fs + spacing;
+        }
         y += 2.0 * spacing;
 
         self.focus_advance(input);
         let mut ctx = self.make_focus_ctx(input);
-        let mut pressed = None;
+        let valid_nick = crate::user::UserData::valid_offline_username(self.offline_name.value());
+        let enter_saves = editing_nick && valid_nick && self.focused_field.is_some() && input.enter;
+        if editing_nick && self.focused_field.is_some() {
+            ctx.activate = false;
+        }
+        let mut pressed = enter_saves.then_some("Save Nickname");
         let row_x = cx - (n * btn_w + (n - 1.0) * gap) / 2.0;
         for (i, label) in buttons.into_iter().enumerate() {
             let x = row_x + (i as f32) * (btn_w + gap);
@@ -186,7 +252,7 @@ impl MainMenu {
                 btn_h,
                 gs,
                 label,
-                true,
+                label != "Save Nickname" || valid_nick,
             ) {
                 pressed = Some(label);
             }
@@ -195,6 +261,19 @@ impl MainMenu {
 
         let mut action = MenuAction::None;
         match pressed {
+            Some("Save Nickname") => {
+                let name = self.offline_name.value().to_owned();
+                match crate::user::UserData::save_offline_username(&name) {
+                    Ok(()) => {
+                        action = MenuAction::OfflineUsername(name);
+                        self.close_account(key_bindings);
+                    }
+                    Err(error) => {
+                        tracing::warn!("Couldn't save the offline nickname: {error}");
+                        self.offline_name_error = Some("Couldn't save nickname".into());
+                    }
+                }
+            }
             Some("Sign In" | "Try Again") => self.start_sign_in(),
             Some("Copy Code") => {
                 if let SignIn::Code(code) = &*self.sign_in.read() {
@@ -216,7 +295,7 @@ impl MainMenu {
             elements,
             action,
             cursor_pointer: any_hovered,
-            clicked_button: (input.clicked && any_hovered) || ctx.fired,
+            clicked_button: (input.clicked && any_hovered) || ctx.fired || enter_saves,
         }
     }
 }
@@ -266,6 +345,8 @@ mod tests {
         menu.build(W, H, &click, &mut key_bindings, text_width);
         let account = menu.build(W, H, &MenuInput::default(), &mut key_bindings, text_width);
         assert!(texts(&account).contains(&"Sign In"));
+        assert!(texts(&account).contains(&"Save Nickname"));
+        assert!(texts(&account).contains(&"Offline nickname"));
         assert!(texts(&account).contains(&"Back"));
     }
 
@@ -290,6 +371,7 @@ mod tests {
         let signed_in = menu.build(W, H, &MenuInput::default(), &mut key_bindings, text_width);
         assert!(texts(&signed_in).contains(&"Signed in as Tester"));
         assert!(texts(&signed_in).contains(&"Sign Out"));
+        assert!(!texts(&signed_in).contains(&"Save Nickname"));
 
         menu.set_account("Tester".into(), None);
         assert!(matches!(menu.screen, Screen::Account));

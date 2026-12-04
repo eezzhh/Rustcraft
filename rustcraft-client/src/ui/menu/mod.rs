@@ -373,6 +373,7 @@ pub enum MenuAction {
     ChangeTheme(PanoramaTheme),
     /// Signed in (`Some`) or out (`None`) from the account screen.
     Account(Option<rustcraft_auth::AuthAccount>),
+    OfflineUsername(String),
     /// Open the singleplayer world in this save folder.
     PlayWorld {
         folder: String,
@@ -672,6 +673,8 @@ pub struct MainMenu {
     account_store: Arc<dyn rustcraft_auth::SecretStore>,
     sign_in: Arc<parking_lot::RwLock<account::SignIn>>,
     sign_in_task: Option<tokio::task::JoinHandle<()>>,
+    offline_name: TextFieldState,
+    offline_name_error: Option<String>,
     rt: Arc<tokio::runtime::Runtime>,
     links_open: bool,
     theme_open: bool,
@@ -863,6 +866,8 @@ impl MainMenu {
             account_store: Arc::from(crate::account::store(game_dir)),
             sign_in: Default::default(),
             sign_in_task: None,
+            offline_name: TextFieldState::new(16),
+            offline_name_error: None,
             rt,
             links_open: false,
             theme_open: false,
@@ -1510,7 +1515,9 @@ impl MainMenu {
             Screen::Friends => {
                 self.build_friends(screen_w, screen_h, input, &text_width_fn, key_bindings)
             }
-            Screen::Account => self.build_account(screen_w, screen_h, input, key_bindings),
+            Screen::Account => {
+                self.build_account(screen_w, screen_h, input, &text_width_fn, key_bindings)
+            }
             Screen::ConfirmDelete(_) => {
                 self.build_confirm_delete(screen_w, screen_h, input, &text_width_fn, key_bindings)
             }
