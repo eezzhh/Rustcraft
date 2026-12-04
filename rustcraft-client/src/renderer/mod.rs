@@ -257,6 +257,8 @@ pub struct Renderer {
     chunk_pipeline: ChunkPipeline,
     lightmap: Lightmap,
     hand_pipeline: HandPipeline,
+    profile_hand_skin: Option<SkinData>,
+    server_hand_skin_active: bool,
     block_overlay_pipeline: BlockOverlayPipeline,
     block_outline_pipeline: BlockOutlinePipeline,
     sky_pipeline: SkyPipeline,
@@ -551,6 +553,8 @@ impl Renderer {
             chunk_pipeline,
             lightmap,
             hand_pipeline,
+            profile_hand_skin: None,
+            server_hand_skin_active: false,
             block_overlay_pipeline,
             block_outline_pipeline,
             sky_pipeline,
@@ -1633,22 +1637,44 @@ impl Renderer {
         let skin = rt.block_on(async { fetch_skin_texture(&uuid_str).await });
         match skin {
             Ok(skin) => {
-                // In-flight frames may still reference the old skin texture,
-                // hand mesh, and preview pipeline about to be destroyed.
-                self.ctx.device.wait_idle();
-                self.hand_pipeline.reload_skin(&self.ctx.device, &skin);
-                self.skin_preview.destroy(&self.ctx.device);
-                self.skin_preview = SkinPreviewPipeline::new(
-                    &self.ctx.device,
-                    self.swapchain.targets(),
-                    self.hand_pipeline.skin_texture(),
-                    self.hand_pipeline.skin_sampler(),
-                    skin.slim,
-                );
+                self.set_hand_skin(&skin);
                 self.update_player_entity_skin(uuid, &skin);
+                self.profile_hand_skin = Some(skin);
             }
             Err(e) => tracing::warn!("Failed to load player skin: {e}"),
         }
+    }
+
+    pub(crate) fn apply_server_hand_skin(&mut self, skin: &SkinData) {
+        self.set_hand_skin(skin);
+        self.server_hand_skin_active = true;
+    }
+
+    pub(crate) fn clear_server_hand_skin(&mut self) {
+        if !std::mem::take(&mut self.server_hand_skin_active) {
+            return;
+        }
+        if let Some(skin) = self.profile_hand_skin.take() {
+            self.set_hand_skin(&skin);
+            self.profile_hand_skin = Some(skin);
+        } else {
+            let skin = pipelines::hand::load_default_skin(&self.jar_assets_dir, &self.asset_index);
+            self.set_hand_skin(&skin);
+        }
+    }
+
+    fn set_hand_skin(&mut self, skin: &SkinData) {
+        // In-flight frames may still reference the old skin, arm and preview.
+        self.ctx.device.wait_idle();
+        self.skin_preview.destroy(&self.ctx.device);
+        self.hand_pipeline.reload_skin(&self.ctx.device, skin);
+        self.skin_preview = SkinPreviewPipeline::new(
+            &self.ctx.device,
+            self.swapchain.targets(),
+            self.hand_pipeline.skin_texture(),
+            self.hand_pipeline.skin_sampler(),
+            skin.slim,
+        );
     }
 
     pub fn update_player_entity_skin(&mut self, uuid: &uuid::Uuid, skin: &SkinData) {
