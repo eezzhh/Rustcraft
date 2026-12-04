@@ -74,9 +74,18 @@ async fn fetch_skin(
     }
 }
 
+fn is_local_server_skin(
+    source: &PlayerSkinSource,
+    player_uuid: uuid::Uuid,
+    local_uuid: uuid::Uuid,
+) -> bool {
+    player_uuid == local_uuid && matches!(source, PlayerSkinSource::Textures(_))
+}
+
 struct PlayerSkinResult {
     uuid: uuid::Uuid,
     source: PlayerSkinSource,
+    session: u64,
     result: Result<crate::renderer::SkinData, String>,
 }
 
@@ -963,6 +972,7 @@ pub struct AppCore {
     os_grab_stale: bool,
     player_skin_tx: crossbeam_channel::Sender<PlayerSkinResult>,
     player_skin_rx: crossbeam_channel::Receiver<PlayerSkinResult>,
+    player_skin_session: u64,
     requested_player_skins: HashMap<uuid::Uuid, PlayerSkinSource>,
     /// 8x8 RGBA faces of fetched player skins, for the spectator menu's
     /// face atlas (the GPU-side skins keep no CPU pixels).
@@ -1124,6 +1134,7 @@ impl AppCore {
             os_grab_stale: false,
             player_skin_tx,
             player_skin_rx,
+            player_skin_session: 0,
             requested_player_skins: HashMap::new(),
             player_faces: HashMap::new(),
             player_faces_dirty: false,
@@ -1257,6 +1268,7 @@ impl AppCore {
     pub fn return_to_menu(&mut self, gfx: &mut Gfx) {
         self.menu.restore_bench_render_distance();
         self.clear_server_resource_packs(&mut gfx.renderer);
+        self.reset_server_player_skins(&mut gfx.renderer);
         gfx.renderer.clear_chunk_meshes();
         if let Some(p) = &mut self.presence {
             p.set_in_menu(&self.version);
@@ -1361,11 +1373,13 @@ impl AppCore {
         }
 
         let tx = self.player_skin_tx.clone();
+        let session = self.player_skin_session;
         self.tokio_rt.spawn(async move {
             let result = fetch_skin(&source, Some(uuid)).await;
             let _ = tx.send(PlayerSkinResult {
                 uuid,
                 source,
+                session,
                 result,
             });
         });
@@ -1373,7 +1387,9 @@ impl AppCore {
 
     fn drain_player_skin_results(&mut self, renderer: &mut Renderer) {
         while let Ok(skin) = self.player_skin_rx.try_recv() {
-            if self.requested_player_skins.get(&skin.uuid) != Some(&skin.source) {
+            if skin.session != self.player_skin_session
+                || self.requested_player_skins.get(&skin.uuid) != Some(&skin.source)
+            {
                 continue;
             }
             match skin.result {
@@ -1387,6 +1403,9 @@ impl AppCore {
                         self.player_faces_dirty = true;
                     }
                     renderer.update_player_entity_skin(&skin.uuid, &data);
+                    if is_local_server_skin(&skin.source, skin.uuid, self.user.uuid) {
+                        renderer.apply_server_hand_skin(&data);
+                    }
                 }
                 Err(e) => {
                     tracing::warn!("Failed to load entity player skin for {}: {e}", skin.uuid)
@@ -1695,13 +1714,19 @@ impl AppCore {
         // Vanilla Hud.onDisconnected: clearTitles + resetTitleTimes.
         game.title.clear(true);
         game.subtitles.clear();
-        self.requested_player_skins.clear();
-        self.player_faces.clear();
-        self.player_faces_dirty = false;
+        self.reset_server_player_skins(renderer);
         self.inline_objects.clear();
         self.player_heads.clear();
         self.game_dynamic_atlas_keys.clear();
+    }
+
+    fn reset_server_player_skins(&mut self, renderer: &mut Renderer) {
+        self.player_skin_session = self.player_skin_session.wrapping_add(1);
+        self.requested_player_skins.clear();
+        self.player_faces.clear();
+        self.player_faces_dirty = false;
         renderer.clear_player_entity_skins();
+        renderer.clear_server_hand_skin();
     }
 
     pub fn clear_server_resource_packs(&mut self, renderer: &mut Renderer) {
@@ -3106,6 +3131,9 @@ impl AppCore {
                 NetworkEvent::PlayerInfoUpdate { actions, entries } => {
                     if actions.add_player {
                         for entry in &entries {
+                            if entry.uuid == self.user.uuid && entry.textures.is_none() {
+                                renderer.clear_server_hand_skin();
+                            }
                             self.queue_player_skin(entry.uuid, entry.textures.clone());
                         }
                     } else {
@@ -4081,6 +4109,18 @@ fn compute_fov_modifier(player: &LocalPlayer, effect_scale: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn server_hand_skin_only_uses_the_local_players_server_texture() {
+        use super::{PlayerSkinSource, is_local_server_skin};
+
+        let local = uuid::Uuid::from_u128(1);
+        let remote = uuid::Uuid::from_u128(2);
+        let textures = PlayerSkinSource::Textures("server texture".into());
+        assert!(is_local_server_skin(&textures, local, local));
+        assert!(!is_local_server_skin(&textures, remote, local));
+        assert!(!is_local_server_skin(&PlayerSkinSource::Uuid, local, local));
+    }
+
     use super::{
         CursorOp, DeathRoute, HeadProfile, MENU_REPEAT_DELAY, MENU_REPEAT_INTERVAL, RepeatStepper,
         accepted_player_chat_tag, cursor_step, death_route, player_input_state,
