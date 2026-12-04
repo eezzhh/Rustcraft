@@ -87,7 +87,7 @@ jobs:
         run: |
           git fetch --tags --force
           tags=$(git tag --list 'client-v*')
-          if [ "${{ github.event_name }}" = "push" ]; then
+          if [ "${{ github.ref_type }}" = "tag" ]; then
             tag="${{ github.ref_name }}"
           else
             core="${{ inputs.version }}"
@@ -194,7 +194,37 @@ jobs:
       # updater's download.
       - name: Installer (macOS)
         if: matrix.os == 'macos-latest'
-        run: packaging/macos.sh bundle "${{ needs.check.outputs.version }}" "dist/${{ matrix.name }}.dmg"
+        shell: bash
+        env:
+          MACOS_SIGNING_CERT_BASE64: ${{ secrets.MACOS_SIGNING_CERT_BASE64 }}
+          MACOS_SIGNING_CERT_PASSWORD: ${{ secrets.MACOS_SIGNING_CERT_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+        run: |
+          if [ -n "$MACOS_SIGNING_CERT_BASE64" ]; then
+            : "${MACOS_SIGNING_IDENTITY:?Missing Developer ID Application identity}"
+            : "${MACOS_NOTARY_APPLE_ID:?Missing notarization Apple ID}"
+            : "${MACOS_NOTARY_PASSWORD:?Missing notarization app-specific password}"
+            : "${MACOS_NOTARY_TEAM_ID:?Missing Apple team ID}"
+            signing_dir=$(mktemp -d)
+            keychain="$signing_dir/rustcraft.keychain-db"
+            trap 'security delete-keychain "$keychain" 2>/dev/null || true; rm -rf "$signing_dir"' EXIT
+            password=$(openssl rand -hex 24)
+            printf '%s' "$MACOS_SIGNING_CERT_BASE64" | base64 -D > "$signing_dir/signing.p12"
+            security create-keychain -p "$password" "$keychain"
+            security unlock-keychain -p "$password" "$keychain"
+            security set-keychain-settings -lut 7200 "$keychain"
+            security import "$signing_dir/signing.p12" -k "$keychain" -P "$MACOS_SIGNING_CERT_PASSWORD" -T /usr/bin/codesign
+            rm -f "$signing_dir/signing.p12"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain"
+            export MACOS_SIGNING_KEYCHAIN="$keychain"
+          else
+            export MACOS_SIGNING_IDENTITY=-
+            echo "::notice::No Developer ID certificate configured; the DMG will be ad-hoc signed and not notarized."
+          fi
+          packaging/macos.sh bundle "${{ needs.check.outputs.version }}" "dist/${{ matrix.name }}.dmg"
 
       - name: Installer (Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -222,6 +252,7 @@ jobs:
     if: >-
       needs.check.outputs.should_release == 'true' && !inputs.dry_run
       && github.event_name != 'pull_request'
+      && (github.event_name != 'push' || github.ref_type == 'tag')
 
     runs-on: ubuntu-latest
     steps:
