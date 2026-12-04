@@ -208,7 +208,9 @@ pub fn update_menu(
             core.user = match &account {
                 Some(account) => crate::user::UserData::from_account(account),
                 None => {
-                    crate::user::UserData::from_args(Some(core.user.username.clone()), None, None)
+                    let offline_name = crate::user::UserData::username_from_config()
+                        .or_else(|| Some(core.user.username.clone()));
+                    crate::user::UserData::from_args(offline_name, None, None)
                 }
             };
             core.menu.set_account(
@@ -227,6 +229,13 @@ pub fn update_menu(
             }
             core.menu
                 .set_player_face(core.user.has_profile.then_some(&core.user.uuid));
+        }
+        MenuAction::OfflineUsername(username) => {
+            if core.user.access_token.is_none() {
+                core.user = crate::user::UserData::from_args(Some(username.clone()), None, None);
+                core.menu.set_account(username, None);
+                core.menu.set_player_face(None);
+            }
         }
         MenuAction::Quit => {
             return MenuUpdateResult::Quit;
