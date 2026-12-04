@@ -73,7 +73,9 @@ impl HandPipeline {
             "hand_uniform",
         );
 
-        let (skin, skin_w, skin_h) = load_skin_texture(device, jar_assets_dir, asset_index);
+        let default_skin = load_default_skin(jar_assets_dir, asset_index);
+        let (skin_w, skin_h) = (default_skin.width, default_skin.height);
+        let skin = upload_skin_to_gpu(device, &default_skin.pixels, skin_w, skin_h);
 
         let skin_sampler = rhi::backend::create_sampler(device, &rhi::SamplerDesc::NEAREST);
 
@@ -328,11 +330,10 @@ fn build_arm_vertices(skin_w: u32, skin_h: u32, slim: bool, right: bool) -> Vec<
     verts
 }
 
-fn load_skin_texture(
-    device: &rhi::backend::Device,
+pub(crate) fn load_default_skin(
     jar_assets_dir: &Path,
     asset_index: &Option<AssetIndex>,
-) -> (rhi::backend::Texture, u32, u32) {
+) -> SkinData {
     let skin_key = "minecraft/textures/entity/player/wide/steve.png";
     let skin_path = resolve_asset_path(jar_assets_dir, asset_index, skin_key);
 
@@ -344,8 +345,12 @@ fn load_skin_texture(
         fallback_skin()
     });
 
-    let texture = upload_skin_to_gpu(device, &pixels, width, height);
-    (texture, width, height)
+    SkinData {
+        pixels,
+        width,
+        height,
+        slim: false,
+    }
 }
 
 fn upload_skin_to_gpu(
