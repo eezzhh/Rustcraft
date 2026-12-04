@@ -13,15 +13,66 @@ trap 'rm -rf "$stage"' EXIT
 
 app="$stage/Rustcraft.app/Contents"
 mkdir -p "$app/MacOS" "$app/Resources" "$(dirname "$out")"
-cp "$bundle"/* "$app/MacOS/"
-cp "$here/../rustcraft-client/assets/icon.icns" "$app/Resources/"
+cp -X "$bundle"/* "$app/MacOS/"
+cp -X "$here/../rustcraft-client/assets/icon.icns" "$app/Resources/"
 sed "s/@VERSION@/$version/g" "$here/macos/Info.plist" > "$app/Info.plist"
 ln -s /Applications "$stage/Applications"
 
-echo "Signing Rustcraft.app..."
+app_path="$stage/Rustcraft.app"
+identity=${MACOS_SIGNING_IDENTITY:--}
+# The release runner uses a fresh copy, but neither Finder metadata nor resource
+# forks belong in a signed app. Keep all other attributes, including quarantine.
+xattr -rd com.apple.FinderInfo "$app_path" 2>/dev/null || true
+xattr -rd com.apple.ResourceFork "$app_path" 2>/dev/null || true
 
-codesign --force --deep --sign - "$stage/Rustcraft.app"
+if [ "$identity" = "-" ]; then
+    signing_flags=(--timestamp=none)
+    echo "Ad-hoc signing for local testing (not notarized)."
+else
+    signing_flags=(--timestamp --options runtime)
+    if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
+        signing_flags+=(--keychain "$MACOS_SIGNING_KEYCHAIN")
+    fi
+fi
 
-codesign --verify --deep --strict --verbose=2 "$stage/Rustcraft.app"
+# Libraries are signed before the .app seals the contents. Avoid --deep when
+# signing; use it only for verification.
+for lib in "$app"/MacOS/*.dylib; do
+    [ -f "$lib" ] || continue
+    codesign --force --sign "$identity" "${signing_flags[@]}" "$lib"
+done
+codesign --force --sign "$identity" "${signing_flags[@]}" "$app_path"
+codesign --verify --deep --strict --verbose=2 "$app_path"
+
+/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$app/Info.plist"
+test -x "$app/MacOS/rustcraft-client"
+
+notarize() {
+    xcrun notarytool submit "$1" --wait \
+        --apple-id "$MACOS_NOTARY_APPLE_ID" \
+        --team-id "$MACOS_NOTARY_TEAM_ID" \
+        --password "$MACOS_NOTARY_PASSWORD"
+}
+
+if [ "$identity" != "-" ]; then
+    # Staple the app separately so verification survives copying it out of the DMG.
+    upload=$(mktemp -d)
+    trap 'rm -rf "$stage" "$upload"' EXIT
+    ditto -c -k --keepParent "$app_path" "$upload/Rustcraft.zip"
+    notarize "$upload/Rustcraft.zip"
+    xcrun stapler staple "$app_path"
+    syspolicy_check distribution "$app_path"
+fi
 
 hdiutil create -volname Rustcraft -srcfolder "$stage" -format UDZO -ov "$out"
+if [ "$identity" != "-" ]; then
+    dmg_signing_flags=(--timestamp)
+    if [ -n "${MACOS_SIGNING_KEYCHAIN:-}" ]; then
+        dmg_signing_flags+=(--keychain "$MACOS_SIGNING_KEYCHAIN")
+    fi
+    codesign --force --sign "$identity" "${dmg_signing_flags[@]}" "$out"
+    notarize "$out"
+    xcrun stapler staple "$out"
+    xcrun stapler validate "$out"
+fi
+hdiutil verify "$out"
