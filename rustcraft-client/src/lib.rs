@@ -68,8 +68,17 @@ fn use_bundled_moltenvk() {
     }
     let Some(icd) = std::env::current_exe()
         .ok()
-        .and_then(|exe| Some(exe.parent()?.join("MoltenVK_icd.json")))
-        .filter(|icd| icd.exists())
+        .and_then(|exe| {
+            let bin_dir = exe.parent()?;
+            // A signed .app keeps the manifest out of the code directory.
+            // Standalone ZIP builds keep it beside the binary.
+            [
+                bin_dir.join("../Resources/MoltenVK_icd.json"),
+                bin_dir.join("MoltenVK_icd.json"),
+            ]
+            .into_iter()
+            .find(|icd| icd.is_file())
+        })
     else {
         return;
     };
